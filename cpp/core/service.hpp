@@ -422,6 +422,26 @@ public:
         return c;
     }
 
+    // RFC-shaped enough for a real signup form: one @, a dotted domain, no spaces.
+    static void validateEmail(const std::string& email) {
+        if (email.empty()) throw web::ApiError(422, "Email is required.", "email");
+        if (email.size() > 254) throw web::ApiError(422, "That email is too long.", "email");
+        size_t at = email.find('@');
+        if (at == std::string::npos || at == 0 || at + 3 >= email.size())
+            throw web::ApiError(422, "Enter a valid email address.", "email");
+        if (email.find('@', at + 1) != std::string::npos)
+            throw web::ApiError(422, "Enter a valid email address.", "email");
+        std::string domain = email.substr(at + 1);
+        if (domain.find('.') == std::string::npos || domain.front() == '.' || domain.back() == '.')
+            throw web::ApiError(422, "Enter a valid email address.", "email");
+        for (size_t i = 0; i < email.size(); i++) {
+            char c = email[i];
+            bool ok = (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') ||
+                      c == '@' || c == '.' || c == '_' || c == '-' || c == '+' || c == '%';
+            if (!ok) throw web::ApiError(422, "Enter a valid email address.", "email");
+        }
+    }
+
     // ================= accounts =====================================
     int createUser(const std::string& handleRaw, const std::string& nameRaw,
                    const std::string& password, std::string* errOut) {
@@ -496,6 +516,112 @@ public:
         }
     }
 
+    // Settings page: identity + email + avatar/cover in one validated write.
+    void updateProfileFull(int uid, const std::string& nameRaw, const std::string& bioRaw,
+                           const std::string& emailRaw, int avatarId, int coverId) {
+        WebUser* u = userById(uid);
+        if (!u) throw web::ApiError(404, "Account not found.");
+        std::string name = web::trimCopy(nameRaw);
+        std::string bio = web::trimCopy(bioRaw);
+        if (name.empty()) throw web::ApiError(422, "Display name is required.", "name");
+        if (name.size() > 40) throw web::ApiError(422, "Display name is too long.", "name");
+        if (bio.size() > 200) throw web::ApiError(422, "Bio is limited to 200 characters.", "bio");
+
+        std::string email = web::lowerAscii(web::trimCopy(emailRaw));
+        if (email.empty()) email = u->email;
+        if (email != u->email) {
+            validateEmail(email);
+            for (int i = 0; i < users.size(); i++)
+                if (users[i]->id != uid && !users[i]->email.empty() &&
+                    web::lowerAscii(users[i]->email) == email)
+                    throw web::ApiError(409, "That email is already registered.", "email");
+        }
+        if (avatarId > 0 && !mediaOwnedBy(avatarId, uid))
+            throw web::ApiError(403, "That image is not yours to use.");
+        if (coverId > 0 && !mediaOwnedBy(coverId, uid))
+            throw web::ApiError(403, "That image is not yours to use.");
+
+        u->name = name;
+        u->bio = bio;
+        u->email = email;
+        if (avatarId > 0) u->avatar = avatarId;
+        if (avatarId < 0) u->avatar = 0;
+        if (coverId > 0) u->cover = coverId;
+        if (coverId < 0) u->cover = 0;
+
+        if (store && store->on()) {
+            data::Store::Params p;
+            p.add(u->name).add(u->bio).add(u->email).add(u->avatar).add(u->cover).add(uid);
+            store->insertReturningId(
+                "UPDATE sn_users SET name=$1, bio=$2, email=$3, avatar_media=$4, cover_media=$5 WHERE id=$6",
+                p);
+        }
+    }
+
+    void changePassword(int uid, const std::string& current, const std::string& next) {
+        WebUser* u = userById(uid);
+        if (!u) throw web::ApiError(404, "Account not found.");
+        std::string attempt = hashPassword(current, u->pwSalt);
+        if (attempt.size() != u->pwHash.size() ||
+            CRYPTO_memcmp(attempt.data(), u->pwHash.data(), attempt.size()) != 0)
+            throw web::ApiError(401, "Current password is incorrect.", "current");
+        validatePassword(next);
+        if (next == current) throw web::ApiError(422, "Choose a different password.", "password");
+        std::string salt = randomHex(16);
+        std::string hash = hashPassword(next, salt);
+        if (store && store->on()) {
+            data::Store::Params p;
+            p.add(hash).add(salt).add(uid);
+            store->insertReturningId("UPDATE sn_users SET pw_hash=$1, pw_salt=$2 WHERE id=$3", p);
+        }
+        u->pwHash = hash;
+        u->pwSalt = salt;
+    }
+
+    // ================= media (profile pictures, covers, post images) =
+    bool mediaOwnedBy(int id, int uid) {
+        if (!store || !store->on() || id <= 0) return false;
+        data::Store::Params p;
+        p.add(id);
+        DynamicArray<data::Store::Row*>* rows =
+            store->query("SELECT owner FROM sn_media WHERE id=$1", p, 1);
+        bool ok = rows->size() > 0 && atoi((*rows)[0]->cells[0].c_str()) == uid;
+        data::Store::freeRows(rows);
+        return ok;
+    }
+
+    int saveMedia(int uid, const std::string& mime, const std::string& b64) {
+        if (!store || !store->on()) throw web::ApiError(503, "Image storage needs the database.");
+        bool okMime = mime == "image/png" || mime == "image/jpeg" || mime == "image/webp" ||
+                      mime == "image/gif";
+        if (!okMime) throw web::ApiError(422, "Use a PNG, JPEG, WebP or GIF image.", "image");
+        std::string raw;
+        if (!base64Decode(b64, raw)) throw web::ApiError(422, "Image data is not valid base64.", "image");
+        if (raw.size() < 32) throw web::ApiError(422, "That image looks empty.", "image");
+        if (raw.size() > 3 * 1024 * 1024) throw web::ApiError(413, "Images are limited to 3 MB.");
+        data::Store::Params p;
+        p.add(uid).add(mime).add(b64).add(nowMs());
+        int id = store->insertReturningId(
+            "INSERT INTO sn_media (owner, mime, data, created_at) VALUES ($1,$2,$3,$4) RETURNING id", p);
+        if (id < 0) throw web::ApiError(503, "Could not store the image.");
+        return id;
+    }
+
+    bool getMedia(int id, std::string& mime, std::string& b64) {
+        if (!store || !store->on() || id <= 0) return false;
+        data::Store::Params p;
+        p.add(id);
+        DynamicArray<data::Store::Row*>* rows =
+            store->query("SELECT mime, data FROM sn_media WHERE id=$1", p, 2);
+        bool found = rows->size() > 0;
+        if (found) {
+            mime = (*rows)[0]->cells[0];
+            b64 = (*rows)[0]->cells[1];
+        }
+        data::Store::freeRows(rows);
+        return found;
+    }
+
     // ================= friendships (graph) ==========================
     void addFriend(int me, const std::string& handleRaw) {
         WebUser* other = userByHandle(handleRaw);
@@ -537,21 +663,154 @@ public:
         record(me, 2, me, other->id);
     }
 
+    // ================= friend requests ==============================
+    WebRequest* requestById(int id) {
+        if (id <= 0) return nullptr;
+        int idx = requestIndex.get(std::to_string(id));
+        if (idx < 0 || idx >= requests.size()) return nullptr;
+        return requests[idx];
+    }
+
+    bool pendingOutgoing(int from, int to) {
+        for (int i = 0; i < requests.size(); i++)
+            if (requests[i]->from == from && requests[i]->to == to) return true;
+        return false;
+    }
+
+    void dropRequest(int id) {
+        int idx = requestIndex.get(std::to_string(id));
+        if (idx < 0 || idx >= requests.size()) return;
+        requestIndex.put(std::to_string(id), -1);
+        WebRequest* dead = requests[idx];
+        int last = requests.size() - 1;
+        if (idx != last) {
+            requests[idx] = requests[last];
+            requestIndex.put(std::to_string(requests[idx]->id), idx);
+        }
+        requests.pop_back();
+        delete dead;
+    }
+
+    int sendRequest(int me, const std::string& handleRaw) {
+        WebUser* other = userByHandle(handleRaw);
+        if (!other) throw web::ApiError(404, "No such member.");
+        if (other->id == me) throw web::ApiError(422, "You cannot add yourself.");
+        WebUser* self = userById(me);
+        if (!self) throw web::ApiError(404, "Account not found.");
+        if (self->friends.contains(other->id)) throw web::ApiError(409, "You are already friends.");
+        if (pendingOutgoing(me, other->id))
+            throw web::ApiError(409, "You already sent them a request.");
+
+        // They asked first: treat this as an acceptance, never a mirror row.
+        for (int i = 0; i < requests.size(); i++) {
+            if (requests[i]->from == other->id && requests[i]->to == me) {
+                int existing = requests[i]->id;
+                acceptRequest(me, existing);
+                return existing;
+            }
+        }
+
+        int id = nextRequestId;
+        if (store && store->on()) {
+            data::Store::Params p;
+            p.add(me).add(other->id).add(nowMs());
+            int newId = store->insertReturningId(
+                "INSERT INTO sn_requests (from_uid, to_uid, status, created_at) VALUES ($1,$2,0,$3) "
+                "ON CONFLICT (from_uid, to_uid) DO UPDATE SET status=0 RETURNING id",
+                p);
+            if (newId < 0) throw web::ApiError(503, "Could not save the request. Try again.");
+            id = newId;
+        }
+        if (id >= nextRequestId) nextRequestId = id + 1;
+
+        WebRequest* r = requestById(id);
+        if (!r) {
+            r = new WebRequest();
+            r->id = id;
+            requests.push_back(r);
+            requestIndex.put(std::to_string(id), requests.size() - 1);
+        }
+        r->from = me;
+        r->to = other->id;
+        r->at = nowMs();
+        notify(other->id, 4, me, 0, self->name + " sent you a friend request");
+        return id;
+    }
+
+    void acceptRequest(int me, int id) {
+        WebRequest* r = requestById(id);
+        if (!r) throw web::ApiError(404, "Request not found.");
+        if (r->to != me) throw web::ApiError(403, "This request was not sent to you.");
+        WebUser* from = userById(r->from);
+        WebUser* to = userById(r->to);
+        if (!from || !to) throw web::ApiError(404, "Request not found.");
+
+        if (store && store->on()) {
+            data::Store::Params p;
+            p.add(id);
+            store->insertReturningId("DELETE FROM sn_requests WHERE id=$1", p);
+            int a = from->id < to->id ? from->id : to->id;
+            int b = from->id < to->id ? to->id : from->id;
+            data::Store::Params f;
+            f.add(a).add(b).add(nowMs());
+            store->insertReturningId(
+                "INSERT INTO sn_friends (a,b,created_at) VALUES ($1,$2,$3) "
+                "ON CONFLICT (a,b) DO NOTHING RETURNING a",
+                f);
+        }
+        if (!from->friends.contains(to->id)) {
+            from->friends.push_back(to->id);
+            to->friends.push_back(from->id);
+        }
+        dropRequest(id);
+        record(me, 1, me, from->id);  // the Stack can undo an accepted friendship
+        notify(from->id, 1, me, 0, to->name + " accepted your friend request");
+    }
+
+    void rejectRequest(int me, int id) {
+        WebRequest* r = requestById(id);
+        if (!r) throw web::ApiError(404, "Request not found.");
+        if (r->to != me) throw web::ApiError(403, "This request was not sent to you.");
+        if (store && store->on()) {
+            data::Store::Params p;
+            p.add(id);
+            store->insertReturningId("UPDATE sn_requests SET status=2 WHERE id=$1", p);
+        }
+        dropRequest(id);
+    }
+
+    void cancelRequest(int me, int id) {
+        WebRequest* r = requestById(id);
+        if (!r) throw web::ApiError(404, "Request not found.");
+        if (r->from != me) throw web::ApiError(403, "You can only cancel your own requests.");
+        if (store && store->on()) {
+            data::Store::Params p;
+            p.add(id);
+            store->insertReturningId("DELETE FROM sn_requests WHERE id=$1", p);
+        }
+        dropRequest(id);
+    }
+
     bool areFriends(int a, int b) {
         WebUser* u = userById(a);
         return u && u->friends.contains(b);
     }
 
     // ================= posts ========================================
-    int createPost(int me, const std::string& raw, const std::string& where) {
-        std::string content = validateContent(raw, 600);
+    int createPost(int me, const std::string& raw, const std::string& where, int imageId = 0) {
+        std::string content = web::trimCopy(raw);
+        if (!(content.empty() && imageId > 0)) content = validateContent(raw, 600);
+        if (content.size() > 600) throw web::ApiError(422, "That is too long.", "content");
+        if (imageId > 0 && !mediaOwnedBy(imageId, me))
+            throw web::ApiError(403, "That image is not yours to attach.");
         int id = nextPostId;
         if (store && store->on()) {
             data::Store::Params p;
-            p.add(me).add(content).add(nowMs()).add(0);
+            p.add(me).add(content).add(nowMs()).add(0).add(imageId);
             int newId = store->insertReturningId(
-                "INSERT INTO sn_posts (author, content, created_at, edited_at) "
-                "VALUES ($1,$2,$3,$4) RETURNING id", p);
+                "INSERT INTO sn_posts (author, content, created_at, edited_at, image_media) "
+                "VALUES ($1,$2,$3,$4,$5) RETURNING id",
+                p);
             if (newId < 0) throw web::ApiError(503, "Could not save the post. Try again.");
             id = newId;
         }
@@ -561,6 +820,7 @@ public:
         po->id = id;
         po->author = me;
         po->content = content;
+        po->image = imageId;
         po->at = nowMs();
         posts.push_back(po);
         postIndex.put(std::to_string(id), posts.size() - 1);
@@ -586,7 +846,8 @@ public:
         po->edited = nowMs();
     }
 
-    void deletePost(int me, int postId) {
+    // Soft delete: the row survives so the Stack-based undo can restore it.
+    void softDeletePost(int me, int postId) {
         WebPost* po = postById(postId);
         if (!po) throw web::ApiError(404, "Post not found.");
         if (po->author != me) throw web::ApiError(403, "You can only delete your own posts.");
@@ -594,12 +855,16 @@ public:
         if (store && store->on()) {
             data::Store::Params p;
             p.add(postId);
-            store->insertReturningId("DELETE FROM sn_likes WHERE post=$1", p);
-            store->insertReturningId("DELETE FROM sn_comments WHERE post=$1", p);
-            store->insertReturningId("DELETE FROM sn_posts WHERE id=$1", p);
+            store->insertReturningId("UPDATE sn_posts SET deleted=1 WHERE id=$1", p);
         }
         po->deleted = true;
-        userById(me)->posts.remove(postId);
+        WebUser* au = userById(po->author);
+        if (au) au->posts.remove(postId);
+    }
+
+    void deletePost(int me, int postId) {
+        softDeletePost(me, postId);
+        record(me, 9, me, postId);
     }
 
     bool toggleLike(int me, int postId, bool wantLike) {
