@@ -2,11 +2,11 @@ CXX      ?= g++
 CXXFLAGS ?= -std=c++17 -O2 -Wall -Wextra -pthread
 # Debian/Ubuntu keep libpq-fe.h under postgresql/; Alpine exposes it directly.
 INCLUDES := -I/usr/include/postgresql
-LDLIBS   := -lpq -lssl -lcrypto -pthread
+LDLIBS   := -lpq -lssl -lcrypto -lsqlite3 -pthread
 
 BIN  := socialy_core
 SRC  := main.cpp
-HDRS := prelude.hpp json.hpp http.hpp store.hpp service.hpp routes.hpp ../original/social_network_ds.cpp
+HDRS := prelude.hpp json.hpp http.hpp util.hpp store.hpp service.hpp routes.hpp ../original/social_network_ds.cpp
 
 all: $(BIN)
 
