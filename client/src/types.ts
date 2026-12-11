@@ -8,8 +8,12 @@ export interface UserBrief {
   friends: number;
   posts: number;
   bio: string;
+  avatar: number;
+  cover: number;
   isMe: boolean;
   isFriend: boolean;
+  outgoing: boolean;
+  incoming: boolean;
 }
 
 export interface Comment {
@@ -29,16 +33,28 @@ export interface Post {
   comments: number;
   liked: boolean;
   mine: boolean;
+  image: number;
   author: UserBrief;
   commentList?: Comment[];
+}
+
+export interface FriendRequest {
+  id: number;
+  at: number;
+  user: UserBrief;
 }
 
 export interface Profile {
   user: UserBrief;
   joined: number;
   undoDepth: number;
+  email: string;
+  avatar: number;
+  cover: number;
   friends: UserBrief[];
   posts: Post[];
+  incomingRequests: FriendRequest[];
+  outgoingRequests: FriendRequest[];
   connection?: { degree: number; path: string[] };
 }
 
@@ -71,6 +87,7 @@ export interface Meta {
 }
 
 export interface Notification {
+  id?: number;
   type: number;
   text: string;
   post: number;
