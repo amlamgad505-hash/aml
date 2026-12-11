@@ -18,7 +18,7 @@ export function NetworkPage({ me, version, bump, navigate }: PageProps) {
     let alive = true;
     (async () => {
       try {
-        const [f, s, d] = await Promise.all([api.friends(me.handle), api.suggestions(6), api.directory()]);
+        const [f, s, d] = await Promise.all([api.friends(), api.suggestions(6), api.directory()]);
         if (!alive) return;
         setFriends(f.friends);
         setSuggestions(s.suggestions);
