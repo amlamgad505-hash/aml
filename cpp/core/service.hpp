@@ -273,7 +273,6 @@ public:
         data::Store::Params ps;
         data::Store::Params pr;
         data::Store::Params pn;
-        data::Store::Params pc;
         rows = store->query("SELECT id, post, uid, text, created_at FROM sn_comments ORDER BY id", pc, 5);
         for (int i = 0; i < rows->size(); i++) {
             data::Store::Row* r = (*rows)[i];
@@ -1654,6 +1653,7 @@ private:
     HashTable userIndex;    // "id" -> array slot
     HashTable postIndex;    // "id" -> array slot
     HashTable sessions;     // token -> user id (-1 = revoked)
+    HashTable requestIndex; // request id -> requests slot
     Trie handleTrie;
     BST handleBst;
 

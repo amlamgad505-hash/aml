@@ -173,7 +173,7 @@ int main(int argc, char** argv) {
     } else {
         const char* path = getenv("SOCIALY_DB");
         std::string file = (path && *path) ? path : "data/socialy.db";
-        if (!lite.open(file)) {
+        if (!lite.connect(file)) {
             fprintf(stderr, "[core] could not open %s: %s\n", file.c_str(), lite.error().c_str());
             return 1;
         }
