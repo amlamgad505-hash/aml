@@ -444,7 +444,8 @@ public:
 
     // ================= accounts =====================================
     int createUser(const std::string& handleRaw, const std::string& nameRaw,
-                   const std::string& password, std::string* errOut) {
+                   const std::string& password, std::string* errOut,
+                   const std::string& emailRaw = "") {
         std::string handle = web::lowerAscii(web::trimCopy(handleRaw));
         std::string name = web::trimCopy(nameRaw);
 
@@ -452,7 +453,12 @@ public:
         if (name.empty()) name = handle;
         if (name.size() > 40) throw web::ApiError(422, "Display name is too long.", "name");
         validatePassword(password);
+        std::string email = web::lowerAscii(web::trimCopy(emailRaw));
+        validateEmail(email);
         if (userByHandle(handle)) throw web::ApiError(409, "That username is already taken.", "handle");
+        for (int i = 0; i < users.size(); i++)
+            if (!users[i]->email.empty() && web::lowerAscii(users[i]->email) == email)
+                throw web::ApiError(409, "That email is already registered.", "email");
 
         std::string salt = randomHex(16);
         std::string hash = hashPassword(password, salt);
@@ -461,10 +467,10 @@ public:
         int id = nextUserId;
         if (store && store->on()) {
             data::Store::Params p;
-            p.add(handle).add(name).add(hash).add(salt).add(hue).add(nowMs());
+            p.add(handle).add(name).add(hash).add(salt).add(hue).add(nowMs()).add(email);
             int newId = store->insertReturningId(
-                "INSERT INTO sn_users (handle, name, pw_hash, pw_salt, hue, created_at) "
-                "VALUES ($1,$2,$3,$4,$5,$6) RETURNING id", p);
+                "INSERT INTO sn_users (handle, name, pw_hash, pw_salt, hue, created_at, email) "
+                "VALUES ($1,$2,$3,$4,$5,$6,$7) RETURNING id", p);
             if (newId < 0) {
                 if (errOut) *errOut = store->error();
                 throw web::ApiError(503, "Could not save the account. Try again.");
