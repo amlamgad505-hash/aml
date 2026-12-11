@@ -1,0 +1,32 @@
+{
+  "name": "socialy",
+  "private": true,
+  "version": "1.0.0",
+  "type": "module",
+  "description": "SOCIALY — a social network whose entire business logic runs on a from-scratch C++17 data structures core.",
+  "engines": {
+    "node": ">=20"
+  },
+  "scripts": {
+    "dev": "vite",
+    "build": "npm run build:client && npm run build:core",
+    "build:client": "vite build",
+    "build:core": "make -C cpp/core",
+    "typecheck": "tsc --noEmit -p tsconfig.json",
+    "test:core": "cd cpp/core && ./socialy_core --selftest",
+    "test:api": "bash scripts/api-smoke.sh",
+    "start": "node server/server.js"
+  },
+  "dependencies": {
+    "react": "^18.3.1",
+    "react-dom": "^18.3.1"
+  },
+  "devDependencies": {
+    "@types/node": "^22.10.2",
+    "@types/react": "^18.3.18",
+    "@types/react-dom": "^18.3.5",
+    "@vitejs/plugin-react": "^4.3.4",
+    "typescript": "^5.7.2",
+    "vite": "^6.0.7"
+  }
+}
