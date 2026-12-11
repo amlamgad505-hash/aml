@@ -72,7 +72,11 @@ export function ProfilePage({ handle, me, version, bump, navigate }: PageProps &
     if (!data) return;
     setBusy(true);
     try {
-      const p = await api.updateMe(name.trim(), bio.trim());
+      const p = await api.updateMe({
+        name: name.trim(),
+        bio: bio.trim(),
+        email: data.email,
+      });
       setData(p);
       setName(p.user.name);
       setBio(p.user.bio);
