@@ -20,6 +20,7 @@ PORT="${SMOKE_PORT:-8099}"
 BIN="cpp/core/socialy_core"
 BASE="http://127.0.0.1:${PORT}/api/v1"
 JAR_A="$(mktemp)"; JAR_B="$(mktemp)"; LOG="$(mktemp)"
+DB="$(mktemp -u).db"   # hermetic database per run
 FAILED=0
 
 pass() { printf '  ok    %s\n' "$1"; }
@@ -34,9 +35,9 @@ fi
 
 # ---- boot -----------------------------------------------------------
 unset DATABASE_URL
-PORT="$PORT" CORE_PORT="$PORT" "$BIN" >"$LOG" 2>&1 &
+PORT="$PORT" CORE_PORT="$PORT" SOCIALY_DB="$DB" "$BIN" >"$LOG" 2>&1 &
 SRV=$!
-cleanup() { kill "$SRV" 2>/dev/null; wait "$SRV" 2>/dev/null; rm -f "$JAR_A" "$JAR_B" "$LOG"; }
+cleanup() { kill "$SRV" 2>/dev/null; wait "$SRV" 2>/dev/null; rm -f "$JAR_A" "$JAR_B" "$LOG" "$DB"; }
 trap cleanup EXIT
 
 for _ in $(seq 1 60); do
