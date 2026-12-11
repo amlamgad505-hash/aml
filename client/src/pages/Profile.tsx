@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { api, errText } from '../api';
+import { api, errText, mediaUrl } from '../api';
 import type { Profile } from '../types';
 import { PostCard } from '../PostCard';
 import { Avatar, Button, Card, Chip, Empty, Field, SectionTitle, Spinner, fullDate, useToast } from '../ui';
@@ -40,13 +40,26 @@ export function ProfilePage({ handle, me, version, bump, navigate }: PageProps &
     };
   }, [handle, version, toast]);
 
-  async function toggleFriend() {
+  async function friendAction() {
     if (!data) return;
     setBusy(true);
     try {
-      if (data.user.isFriend) await api.removeFriend(data.user.handle);
-      else await api.addFriend(data.user.handle);
-      toast(data.user.isFriend ? 'Friend removed.' : 'Friend added.');
+      const u = data.user;
+      if (u.isFriend) {
+        await api.removeFriend(u.handle);
+        toast('Friend removed.');
+      } else if (u.outgoing) {
+        const pending = data.outgoingRequests[0];
+        if (pending) await api.cancelRequest(pending.id);
+        toast('Friend request cancelled.');
+      } else if (u.incoming) {
+        const pending = data.incomingRequests[0];
+        if (pending) await api.acceptRequest(pending.id);
+        toast('Friend request accepted.');
+      } else {
+        await api.sendRequest(u.handle);
+        toast('Friend request sent.');
+      }
       bump();
     } catch (e) {
       toast(errText(e), 'err');
@@ -97,6 +110,9 @@ export function ProfilePage({ handle, me, version, bump, navigate }: PageProps &
   return (
     <>
       <Card className="profile-head">
+        {mediaUrl(data.cover) ? (
+          <div className="profile-cover" style={{ backgroundImage: `url(${mediaUrl(data.cover)})` }} />
+        ) : null}
         <div className="profile-top">
           <Avatar user={user} size={88} />
           <div className="profile-id">
@@ -115,8 +131,18 @@ export function ProfilePage({ handle, me, version, bump, navigate }: PageProps &
                 {editing ? 'Cancel' : 'Edit profile'}
               </Button>
             ) : (
-              <Button variant={user.isFriend ? 'ghost' : 'primary'} onClick={toggleFriend} disabled={busy}>
-                {user.isFriend ? 'Remove friend' : 'Add friend'}
+              <Button
+                variant={user.isFriend || user.outgoing ? 'ghost' : 'primary'}
+                onClick={friendAction}
+                disabled={busy}
+              >
+                {user.isFriend
+                  ? 'Remove friend'
+                  : user.outgoing
+                    ? 'Request sent · cancel'
+                    : user.incoming
+                      ? 'Accept request'
+                      : 'Add friend'}
               </Button>
             )}
           </div>
