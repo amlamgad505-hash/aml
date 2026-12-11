@@ -29,17 +29,17 @@ static int selfTest() {
         if (!cond) failures++;
     };
 
-    int sara = svc.createUser("sara", "Sara", "password123", nullptr);
-    int ahmed = svc.createUser("ahmed", "Ahmed", "password123", nullptr);
-    int mona = svc.createUser("mona", "Mona", "password123", nullptr);
-    int omar = svc.createUser("omar", "Omar", "password123", nullptr);
+    int sara = svc.createUser("sara", "Sara", "password123", nullptr, "member@socialy.test");
+    int ahmed = svc.createUser("ahmed", "Ahmed", "password123", nullptr, "member@socialy.test");
+    int mona = svc.createUser("mona", "Mona", "password123", nullptr, "member@socialy.test");
+    int omar = svc.createUser("omar", "Omar", "password123", nullptr, "member@socialy.test");
     check("signup creates 4 users", svc.users.size() == 4);
     check("hash table finds handle", svc.userByHandle("SARA") != nullptr);
     check("duplicate handle rejected", [] {
         socialy::SocialyService s(nullptr);
-        s.createUser("dup", "Dup", "password123", nullptr);
+        s.createUser("dup", "Dup", "password123", nullptr, "member@socialy.test");
         try {
-            s.createUser("dup", "Dup2", "password123", nullptr);
+            s.createUser("dup", "Dup2", "password123", nullptr, "member@socialy.test");
             return false;
         } catch (const web::ApiError& e) {
             return e.status == 409;
