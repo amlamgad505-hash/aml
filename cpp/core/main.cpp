@@ -158,12 +158,29 @@ int main(int argc, char** argv) {
     if (const char* p = getenv("CORE_PORT")) port = atoi(p);
     if (arg1 == "--port" && argc > 2) port = atoi(argv[2]);
 
-    data::Store store;
-    if (const char* dsn = getenv("DATABASE_URL")) {
-        if (*dsn) store.connect(dsn);
+    // Persistence: PostgreSQL when DATABASE_URL is set, otherwise the embedded
+    // SQLite database that ships with the app (default data/socialy.db).
+    data::Store pg;
+    data::SqliteStore lite;
+    data::Db* db = nullptr;
+    const char* dsn = getenv("DATABASE_URL");
+    if (dsn && *dsn) {
+        if (!pg.connect(dsn)) {
+            fprintf(stderr, "[core] DATABASE_URL is set but connecting failed: %s\n", pg.error().c_str());
+            return 1;
+        }
+        db = &pg;
+    } else {
+        const char* path = getenv("SOCIALY_DB");
+        std::string file = (path && *path) ? path : "data/socialy.db";
+        if (!lite.open(file)) {
+            fprintf(stderr, "[core] could not open %s: %s\n", file.c_str(), lite.error().c_str());
+            return 1;
+        }
+        db = &lite;
     }
 
-    socialy::SocialyService svc(&store);
+    socialy::SocialyService svc(db);
     svc.load();
 
     web::Server server;
