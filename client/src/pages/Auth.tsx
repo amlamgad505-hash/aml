@@ -4,11 +4,20 @@ import { api, errText } from '../api';
 import type { Profile } from '../types';
 import { Button, Field, useToast } from '../ui';
 
-export function AuthScreen({ onAuthed }: { onAuthed: (profile: Profile) => void }) {
+export function AuthScreen({
+  onAuthed,
+  initialMode = 'signup',
+  onBack,
+}: {
+  onAuthed: (profile: Profile) => void;
+  initialMode?: 'signup' | 'login';
+  onBack?: () => void;
+}) {
   const toast = useToast();
-  const [mode, setMode] = useState<'signup' | 'login'>('signup');
+  const [mode, setMode] = useState<'signup' | 'login'>(initialMode);
   const [handle, setHandle] = useState('');
   const [name, setName] = useState('');
+  const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
@@ -20,7 +29,7 @@ export function AuthScreen({ onAuthed }: { onAuthed: (profile: Profile) => void 
     try {
       const profile =
         mode === 'signup'
-          ? await api.signup(handle.trim(), name.trim(), password)
+          ? await api.signup(handle.trim(), name.trim(), password, email.trim())
           : await api.login(handle.trim(), password);
       toast(mode === 'signup' ? 'Welcome to SOCIALY.' : 'Signed in.');
       onAuthed(profile);
@@ -69,6 +78,12 @@ export function AuthScreen({ onAuthed }: { onAuthed: (profile: Profile) => void 
 
       <div className="auth-panel">
         <div className="auth-card">
+          {onBack ? (
+            <button className="auth-back" onClick={onBack}>
+              ← Back
+            </button>
+          ) : null}
+
           <div className="auth-tabs">
             <button
               className={mode === 'signup' ? 'auth-tab is-active' : 'auth-tab'}
@@ -103,16 +118,28 @@ export function AuthScreen({ onAuthed }: { onAuthed: (profile: Profile) => void 
             </Field>
 
             {mode === 'signup' ? (
-              <Field label="Display name">
-                <input
-                  value={name}
-                  onChange={e => setName(e.target.value)}
-                  placeholder="Your Name"
-                  autoComplete="name"
-                  maxLength={40}
-                  required
-                />
-              </Field>
+              <>
+                <Field label="Display name">
+                  <input
+                    value={name}
+                    onChange={e => setName(e.target.value)}
+                    placeholder="Your Name"
+                    autoComplete="name"
+                    maxLength={40}
+                    required
+                  />
+                </Field>
+                <Field label="Email">
+                  <input
+                    type="email"
+                    value={email}
+                    onChange={e => setEmail(e.target.value)}
+                    placeholder="you@example.com"
+                    autoComplete="email"
+                    required
+                  />
+                </Field>
+              </>
             ) : null}
 
             <Field label="Password" hint={mode === 'signup' ? 'at least 8 characters' : undefined}>

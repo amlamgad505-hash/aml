@@ -1,5 +1,6 @@
 import { createContext, useCallback, useContext, useRef, useState } from 'react';
 import type { ReactNode } from 'react';
+import { mediaUrl } from './api';
 import type { UserBrief } from './types';
 
 // ---------------------------------------------------------------- avatar
@@ -13,6 +14,19 @@ export function initials(name: string): string {
 
 export function Avatar({ user, size = 44 }: { user: UserBrief; size?: number }) {
   const hue = ((Math.round(user.hue) % 360) + 360) % 360;
+  const src = mediaUrl(user.avatar ?? 0);
+  if (src) {
+    return (
+      <img
+        className="avatar avatar-img"
+        src={src}
+        alt=""
+        width={size}
+        height={size}
+        style={{ width: size, height: size }}
+      />
+    );
+  }
   return (
     <span
       className="avatar"

@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { api, errText } from './api';
+import { api, errText, mediaUrl } from './api';
 import type { Comment, Post, UserBrief } from './types';
 import { Avatar, Button, fullDate, timeAgo, useToast } from './ui';
 
@@ -165,7 +165,12 @@ export function PostCard({ post, viewer, onChanged, onOpenUser }: Props) {
           </div>
         </div>
       ) : (
-        <p className="post-body">{post.content}</p>
+        <>
+          <p className="post-body">{post.content}</p>
+          {post.image > 0 ? (
+            <img className="post-img" src={mediaUrl(post.image)} alt="Attached to this post" loading="lazy" />
+          ) : null}
+        </>
       )}
 
       <footer className="post-foot">
