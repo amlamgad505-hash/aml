@@ -270,6 +270,10 @@ public:
         data::Store::freeRows(rows);
 
         data::Store::Params pc;
+        data::Store::Params ps;
+        data::Store::Params pr;
+        data::Store::Params pn;
+        data::Store::Params pc;
         rows = store->query("SELECT id, post, uid, text, created_at FROM sn_comments ORDER BY id", pc, 5);
         for (int i = 0; i < rows->size(); i++) {
             data::Store::Row* r = (*rows)[i];
@@ -284,7 +288,56 @@ public:
         }
         data::Store::freeRows(rows);
 
-        fprintf(stderr, "[core] storage: postgres — loaded %d users, %d posts\n", users.size(), posts.size());
+        // Sessions, pending friend requests and unread notifications live in the
+        // database too, so a restart keeps people signed in and keeps requests.
+        rows = store->query("SELECT token, uid FROM sn_sessions", ps, 2);
+        for (int i = 0; i < rows->size(); i++) {
+            data::Store::Row* r = (*rows)[i];
+            int uid = atoi(r->cells[1].c_str());
+            if (userById(uid)) sessions.put(r->cells[0], uid);
+        }
+        data::Store::freeRows(rows);
+
+        rows = store->query(
+            "SELECT id, from_uid, to_uid, created_at FROM sn_requests WHERE status=0 ORDER BY id",
+            pr, 4);
+        for (int i = 0; i < rows->size(); i++) {
+            data::Store::Row* r = (*rows)[i];
+            WebRequest* q = new WebRequest();
+            q->id = atoi(r->cells[0].c_str());
+            q->from = atoi(r->cells[1].c_str());
+            q->to = atoi(r->cells[2].c_str());
+            q->at = atoll(r->cells[3].c_str());
+            if (!userById(q->from) || !userById(q->to)) {
+                delete q;
+                continue;
+            }
+            requests.push_back(q);
+            requestIndex.put(std::to_string(q->id), requests.size() - 1);
+            if (q->id >= nextRequestId) nextRequestId = q->id + 1;
+        }
+        data::Store::freeRows(rows);
+
+        rows = store->query(
+            "SELECT id, uid, type, actor, post, text, created_at FROM sn_notes ORDER BY id",
+            pn, 7);
+        for (int i = 0; i < rows->size(); i++) {
+            data::Store::Row* r = (*rows)[i];
+            int uid = atoi(r->cells[1].c_str());
+            if (!userById(uid)) continue;
+            WebNote n;
+            n.id = atoi(r->cells[0].c_str());
+            n.type = atoi(r->cells[2].c_str());
+            n.actor = atoi(r->cells[3].c_str());
+            n.post = atoi(r->cells[4].c_str());
+            n.text = r->cells[5];
+            n.at = atoll(r->cells[6].c_str());
+            noteBucket(uid)->q->enqueue(n);
+        }
+        data::Store::freeRows(rows);
+
+        fprintf(stderr, "[core] storage: %s — %d users, %d posts, %d pending requests\n",
+                storage.c_str(), users.size(), posts.size(), requests.size());
     }
 
     // Frees owned records. The original DynamicArray/HashTable/Trie/BST
@@ -360,7 +413,21 @@ public:
         std::string token = req.cookie("socialy_session");
         if (token.empty()) return 0;
         int uid = sessions.get(token);
-        return uid > 0 ? uid : 0;
+        if (uid > 0 && userById(uid)) return uid;
+        // Not in this process's HashTable (e.g. after a restart): ask the database.
+        if (store && store->on()) {
+            data::Store::Params p;
+            p.add(token);
+            DynamicArray<data::Store::Row*>* rows =
+                store->query("SELECT uid FROM sn_sessions WHERE token=$1", p, 1);
+            int found = rows->size() > 0 ? atoi((*rows)[0]->cells[0].c_str()) : 0;
+            data::Store::freeRows(rows);
+            if (found > 0 && userById(found)) {
+                sessions.put(token, found);
+                return found;
+            }
+        }
+        return 0;
     }
 
     int requireUser(web::Request& req) {
