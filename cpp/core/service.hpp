@@ -1604,6 +1604,11 @@ public:
     }
 
     // Helpers used by routes
+    int requestCount() const { return requests.size(); }
+    WebRequest* requestAt(int i) {
+        if (i < 0 || i >= requests.size()) return nullptr;
+        return requests[i];
+    }
     int postSlot(WebPost* p) { return postIndex.get(std::to_string(p->id)); }
 
     static void removeCommentNode(WebPost* po, int commentId) {

@@ -65,4 +65,18 @@ inline bool base64Decode(const std::string& in, std::string& out) {
     return !out.empty();
 }
 
+// "data:image/png;base64,AAAA" -> ("image/png", "AAAA")
+inline bool splitDataUrl(const std::string& url, std::string& mime, std::string& b64) {
+    if (url.size() < 24) return false;
+    if (url.compare(0, 5, "data:") != 0) return false;
+    size_t semi = url.find(";base64,");
+    if (semi == std::string::npos) return false;
+    mime = url.substr(5, semi - 5);
+    b64 = url.substr(semi + 8);
+    if (mime != "image/png" && mime != "image/jpeg" && mime != "image/webp" &&
+        mime != "image/gif")
+        return false;
+    return !b64.empty() && b64.size() <= 4000000;
+}
+
 }  // namespace socialy
