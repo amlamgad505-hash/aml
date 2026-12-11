@@ -69,37 +69,46 @@ static int selfTest() {
     check("linked list of likes", svc.postById(p1)->likes.size() == 2);
     check("comment stored", svc.postById(p1)->comments.size() == 1);
 
-    auto feed = svc.feed(ahmed, 20);
+    DynamicArray<socialy::WebPost*> feed;
+    svc.feed(ahmed, 20, feed);
     bool feedHasFriendPost = false;
     for (int i = 0; i < feed.size(); i++)
         if (feed[i]->id == p1) feedHasFriendPost = true;
     check("feed contains friend post", feedHasFriendPost);
 
-    auto trend = svc.trending(3);
+    DynamicArray<socialy::WebPost*> trend;
+    svc.trending(3, trend);
     check("max heap ranks liked post first", trend.size() > 0 && trend[0]->id == p1);
 
-    auto pop = svc.popular(4);
+    DynamicArray<socialy::WebUser*> pop;
+    svc.popular(4, pop);
     check("popular users non-empty", pop.size() == 4);
 
-    auto deg = svc.degrees(sara, omar);
+    socialy::SocialyService::DegreeResult deg;
+    svc.degrees(sara, omar, deg);
     check("BFS finds 3-step path", deg.connected && deg.steps == 3);
     check("BFS path endpoints", deg.path.size() == 4 && deg.path[0] == "sara" &&
                                     deg.path[deg.path.size() - 1] == "omar");
 
-    auto comps = svc.components();
-    check("DFS finds single component", comps.size() == 1 && comps[0].handles.size() == 4);
+    DynamicArray<socialy::SocialyService::Component*> comps;
+    svc.components(comps);
+    check("DFS finds single component", comps.size() == 1 && comps[0]->handles->size() == 4);
 
-    auto ac = svc.autocomplete("sa", 5);
+    DynamicArray<std::string> ac;
+    svc.autocomplete("sa", 5, ac);
     check("trie autocomplete finds sara", ac.size() == 1 && ac[0] == "sara");
 
-    auto dir = svc.directory();
+    DynamicArray<std::string> dir;
+    svc.directory(dir);
     check("BST directory is sorted", dir.size() == 4 && dir[0] == "ahmed" && dir[3] == "sara");
 
-    auto sorted = svc.sortUsersByFriends(true);
+    socialy::SocialyService::SortResult sorted;
+    svc.sortUsersByFriends(true, sorted);
     check("bubble sort ran passes", sorted.passes > 0);
     check("bubble sort ranks by friends", sorted.scores[0] >= sorted.scores[sorted.scores.size() - 1]);
 
-    auto found = svc.searchUsers("sar");
+    socialy::SocialyService::SearchResult found;
+    svc.searchUsers("sar", found);
     check("linear search counts comparisons", found.comparisons == 4);
     check("linear search finds one", found.users.size() == 1);
 

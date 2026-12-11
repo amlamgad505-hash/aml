@@ -131,7 +131,8 @@ inline void registerRoutes(web::Server& srv, SocialyService& svc) {
     // ---------------- discovery (literal routes first) ------------
     srv.get("/api/v1/users/search", [&svc](web::Request& req, web::Response& res) {
         int me = svc.sessionUser(req);
-        SocialyService::SearchResult r = svc.searchUsers(req.query("q"));
+        SocialyService::SearchResult r;
+        svc.searchUsers(req.query("q"), r);
         jsonlite::JBuilder jb;
         jb.beginObj();
         jb.kv("comparisons", r.comparisons);
@@ -145,7 +146,8 @@ inline void registerRoutes(web::Server& srv, SocialyService& svc) {
 
     srv.get("/api/v1/users/autocomplete", [&svc](web::Request& req, web::Response& res) {
         int me = svc.sessionUser(req);
-        DynamicArray<std::string> handles = svc.autocomplete(req.query("q"), 8);
+        DynamicArray<std::string> handles;
+        svc.autocomplete(req.query("q"), 8, handles);
         jsonlite::JBuilder jb;
         jb.beginObj();
         jb.key("users");
@@ -161,7 +163,8 @@ inline void registerRoutes(web::Server& srv, SocialyService& svc) {
 
     srv.get("/api/v1/users/popular", [&svc](web::Request& req, web::Response& res) {
         int me = svc.sessionUser(req);
-        DynamicArray<WebUser*> top = svc.popular(clampLimit(req, 5, 20));
+        DynamicArray<WebUser*> top;
+        svc.popular(clampLimit(req, 5, 20), top);
         jsonlite::JBuilder jb;
         jb.beginObj();
         jb.key("users");
@@ -174,7 +177,8 @@ inline void registerRoutes(web::Server& srv, SocialyService& svc) {
 
     srv.get("/api/v1/users/directory", [&svc](web::Request& req, web::Response& res) {
         int me = svc.sessionUser(req);
-        DynamicArray<std::string> handles = svc.directory();
+        DynamicArray<std::string> handles;
+        svc.directory(handles);
         jsonlite::JBuilder jb;
         jb.beginObj();
         jb.key("users");
@@ -190,7 +194,8 @@ inline void registerRoutes(web::Server& srv, SocialyService& svc) {
 
     srv.get("/api/v1/graph/components", [&svc](web::Request& req, web::Response& res) {
         int me = svc.sessionUser(req);
-        DynamicArray<SocialyService::Component> comps = svc.components();
+        DynamicArray<SocialyService::Component*> comps;
+        svc.components(comps);
         jsonlite::JBuilder jb;
         jb.beginObj();
         jb.kv("total", (int)comps.size());
@@ -198,11 +203,11 @@ inline void registerRoutes(web::Server& srv, SocialyService& svc) {
         jb.beginArr();
         for (int i = 0; i < comps.size(); i++) {
             jb.beginObj();
-            jb.kv("size", comps[i].handles.size());
+            jb.kv("size", comps[i]->handles->size());
             jb.key("members");
             jb.beginArr();
-            for (int k = 0; k < comps[i].handles.size(); k++) {
-                WebUser* u = svc.userByHandle(comps[i].handles[k]);
+            for (int k = 0; k < comps[i]->handles->size(); k++) {
+                WebUser* u = svc.userByHandle((*comps[i]->handles)[k]);
                 if (u) svc.emitUserBrief(jb, u, me);
             }
             jb.endArr();
@@ -211,12 +216,14 @@ inline void registerRoutes(web::Server& srv, SocialyService& svc) {
         jb.endArr();
         jb.endObj();
         res.sendJson(jb.str());
+        for (int i = 0; i < comps.size(); i++) delete comps[i];
     });
 
     // ---------------- posts (literal routes first) ----------------
     srv.get("/api/v1/posts/trending", [&svc](web::Request& req, web::Response& res) {
         int me = svc.sessionUser(req);
-        DynamicArray<WebPost*> top = svc.trending(clampLimit(req, 5, 20));
+        DynamicArray<WebPost*> top;
+        svc.trending(clampLimit(req, 5, 20), top);
         jsonlite::JBuilder jb;
         jb.beginObj();
         jb.key("posts");
@@ -229,7 +236,8 @@ inline void registerRoutes(web::Server& srv, SocialyService& svc) {
 
     srv.get("/api/v1/posts/search", [&svc](web::Request& req, web::Response& res) {
         int me = svc.sessionUser(req);
-        SocialyService::SearchResult r = svc.searchPosts(req.query("q"));
+        SocialyService::SearchResult r;
+        svc.searchPosts(req.query("q"), r);
         jsonlite::JBuilder jb;
         jb.beginObj();
         jb.kv("comparisons", r.comparisons);
@@ -243,7 +251,8 @@ inline void registerRoutes(web::Server& srv, SocialyService& svc) {
 
     srv.get("/api/v1/feed", [&svc](web::Request& req, web::Response& res) {
         int me = svc.requireUser(req);
-        DynamicArray<WebPost*> list = svc.feed(me, clampLimit(req, 20, 50));
+        DynamicArray<WebPost*> list;
+        svc.feed(me, clampLimit(req, 20, 50), list);
         jsonlite::JBuilder jb;
         jb.beginObj();
         jb.key("posts");
@@ -381,7 +390,8 @@ inline void registerRoutes(web::Server& srv, SocialyService& svc) {
 
     srv.get("/api/v1/friends/suggestions", [&svc](web::Request& req, web::Response& res) {
         int me = svc.requireUser(req);
-        DynamicArray<SocialyService::Suggestion> list = svc.suggestions(me, clampLimit(req, 6, 20));
+        DynamicArray<SocialyService::Suggestion> list;
+        svc.suggestions(me, clampLimit(req, 6, 20), list);
         jsonlite::JBuilder jb;
         jb.beginObj();
         jb.key("suggestions");
@@ -448,7 +458,8 @@ inline void registerRoutes(web::Server& srv, SocialyService& svc) {
     srv.get("/api/v1/leaderboard/users", [&svc](web::Request& req, web::Response& res) {
         int me = svc.sessionUser(req);
         bool desc = req.query("order") != "asc";
-        SocialyService::SortResult r = svc.sortUsersByFriends(desc);
+        SocialyService::SortResult r;
+        svc.sortUsersByFriends(desc, r);
         jsonlite::JBuilder jb;
         jb.beginObj();
         jb.kv("passes", r.passes);
@@ -471,7 +482,8 @@ inline void registerRoutes(web::Server& srv, SocialyService& svc) {
     srv.get("/api/v1/leaderboard/posts", [&svc](web::Request& req, web::Response& res) {
         int me = svc.sessionUser(req);
         bool desc = req.query("order") != "asc";
-        SocialyService::SortResult r = svc.sortPostsByLikes(desc);
+        SocialyService::SortResult r;
+        svc.sortPostsByLikes(desc, r);
         jsonlite::JBuilder jb;
         jb.beginObj();
         jb.kv("passes", r.passes);
@@ -498,7 +510,8 @@ inline void registerRoutes(web::Server& srv, SocialyService& svc) {
         if (!u) throw web::ApiError(404, "No member with that username.");
         std::string json = svc.userJson(u, me);
         if (me > 0 && me != u->id) {
-            SocialyService::DegreeResult d = svc.degrees(me, u->id);
+            SocialyService::DegreeResult d;
+            svc.degrees(me, u->id, d);
             jsonlite::JBuilder jb;
             jb.beginObj();
             jb.kv("degree", d.connected ? d.steps : -1);
@@ -521,7 +534,8 @@ inline void registerRoutes(web::Server& srv, SocialyService& svc) {
         WebUser* from = svc.userByHandle(req.param(0));
         WebUser* to = svc.userByHandle(req.query("to"));
         if (!from || !to) throw web::ApiError(404, "Both members must exist.");
-        SocialyService::DegreeResult d = svc.degrees(from->id, to->id);
+        SocialyService::DegreeResult d;
+        svc.degrees(from->id, to->id, d);
         jsonlite::JBuilder jb;
         jb.beginObj();
         jb.kv("connected", d.connected);
