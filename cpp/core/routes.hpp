@@ -427,7 +427,10 @@ inline void registerRoutes(web::Server& srv, SocialyService& svc) {
         int me = svc.requireUser(req);
         Body b;
         requireBody(req, b);
-        int id = svc.saveMedia(me, b.v->strOr("dataUrl"));
+        std::string mime, b64;
+        if (!socialy::splitDataUrl(b.v->strOr("dataUrl"), mime, b64))
+            throw web::ApiError(422, "Choose a PNG, JPEG, WebP or GIF image (max ~3 MB).", "dataUrl");
+        int id = svc.saveMedia(me, mime, b64);
         jsonlite::JBuilder jb;
         jb.beginObj();
         jb.kv("id", id);
@@ -444,7 +447,7 @@ inline void registerRoutes(web::Server& srv, SocialyService& svc) {
             return;
         }
         res.contentType = mime;
-        res.body = web::fromBase64(b64);
+        socialy::base64Decode(b64, res.body);
         res.status = 200;
     });
 
@@ -455,8 +458,8 @@ inline void registerRoutes(web::Server& srv, SocialyService& svc) {
         jb.beginObj();
         jb.key("incoming");
         jb.beginArr();
-        for (int i = 0; i < svc.requests.size(); i++) {
-            WebRequest* q = svc.requests[i];
+        for (int i = 0; i < svc.requestCount(); i++) {
+            WebRequest* q = svc.requestAt(i);
             if (q->to != me) continue;
             jb.beginObj();
             jb.kv("id", q->id);
@@ -468,8 +471,8 @@ inline void registerRoutes(web::Server& srv, SocialyService& svc) {
         jb.endArr();
         jb.key("outgoing");
         jb.beginArr();
-        for (int i = 0; i < svc.requests.size(); i++) {
-            WebRequest* q = svc.requests[i];
+        for (int i = 0; i < svc.requestCount(); i++) {
+            WebRequest* q = svc.requestAt(i);
             if (q->from != me) continue;
             jb.beginObj();
             jb.kv("id", q->id);
