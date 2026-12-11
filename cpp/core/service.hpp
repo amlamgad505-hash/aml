@@ -27,6 +27,7 @@
 #include "http.hpp"
 #include "json.hpp"
 #include "store.hpp"
+#include "util.hpp"
 
 #include <openssl/crypto.h>
 #include <openssl/evp.h>
@@ -61,6 +62,7 @@ struct WebPost {
     std::string content;
     long long at = 0;
     long long edited = 0;
+    int image = 0;  // sn_media id
     bool deleted = false;
     LinkedList<int> likes;
     LinkedList<WebComment> comments;
@@ -72,6 +74,9 @@ struct WebUser {
     std::string handle;
     std::string name;
     std::string bio;
+    std::string email;
+    int avatar = 0;  // sn_media id
+    int cover = 0;   // sn_media id
     std::string pwHash;
     std::string pwSalt;
     int hue = 0;
@@ -93,12 +98,22 @@ struct WebAction {
 
 // Notification (Queue element)
 struct WebNote {
-    int type = 0;  // 1 friend, 2 like, 3 comment
+    int id = 0;
+    int type = 0;  // 1 friend, 2 like, 3 comment, 4 friend request
     int actor = 0;
     int post = 0;
     std::string text;
     long long at = 0;
     WebNote() {}
+};
+
+// Friend request row (sn_requests). status: 0 pending, 1 accepted, 2 rejected
+struct WebRequest {
+    int id = 0;
+    int from = 0;
+    int to = 0;
+    long long at = 0;
+    WebRequest() {}
 };
 
 struct UndoBucket {
@@ -164,7 +179,7 @@ inline void splitLines(const std::string& text, DynamicArray<std::string>& out) 
 // ---------------------------------------------------------------------
 class SocialyService {
 public:
-    explicit SocialyService(data::Store* s) : store(s) {}
+    explicit SocialyService(data::Db* s) : store(s) {}
     ~SocialyService() { clear(); }
 
     // ================= persistence ==================================
@@ -180,13 +195,13 @@ public:
             fprintf(stderr, "[core] storage: schema init failed, running in-memory\n");
             return;
         }
-        storage = "postgres";
+        storage = store->kind();
 
         data::Store::Params p;
         DynamicArray<data::Store::Row*>* rows = store->query(
-            "SELECT id, handle, name, bio, pw_hash, pw_salt, hue, created_at "
+            "SELECT id, handle, name, bio, pw_hash, pw_salt, hue, created_at, email, avatar_media, cover_media "
             "FROM sn_users ORDER BY id",
-            p, 8);
+            p, 11);
         for (int i = 0; i < rows->size(); i++) {
             data::Store::Row* r = (*rows)[i];
             WebUser* u = new WebUser();
@@ -198,6 +213,9 @@ public:
             u->pwSalt = r->cells[5];
             u->hue = atoi(r->cells[6].c_str());
             u->at = atoll(r->cells[7].c_str());
+            u->email = r->cells[8];
+            u->avatar = atoi(r->cells[9].c_str());
+            u->cover = atoi(r->cells[10].c_str());
             users.push_back(u);
             userIndex.put(std::to_string(u->id), users.size() - 1);
             handleIndex.put(u->handle, u->id);
@@ -220,7 +238,10 @@ public:
         data::Store::freeRows(rows);
 
         data::Store::Params pp;
-        rows = store->query("SELECT id, author, content, created_at, edited_at FROM sn_posts ORDER BY id", pp, 5);
+        rows = store->query(
+            "SELECT id, author, content, created_at, edited_at, image_media, deleted "
+            "FROM sn_posts ORDER BY id",
+            pp, 7);
         for (int i = 0; i < rows->size(); i++) {
             data::Store::Row* r = (*rows)[i];
             WebPost* po = new WebPost();
@@ -229,11 +250,13 @@ public:
             po->content = r->cells[2];
             po->at = atoll(r->cells[3].c_str());
             po->edited = atoll(r->cells[4].c_str());
+            po->image = atoi(r->cells[5].c_str());
+            po->deleted = atoi(r->cells[6].c_str()) != 0;
             posts.push_back(po);
             postIndex.put(std::to_string(po->id), posts.size() - 1);
             if (po->id >= nextPostId) nextPostId = po->id + 1;
             WebUser* au = userById(po->author);
-            if (au) au->posts.push_front(po->id);  // ascending insert => newest first
+            if (au && !po->deleted) au->posts.push_front(po->id);  // ascending insert => newest first
         }
         data::Store::freeRows(rows);
 
@@ -282,9 +305,12 @@ public:
             delete noteBuckets[i];
         }
         while (!noteBuckets.empty()) noteBuckets.pop_back();
+        for (int i = 0; i < requests.size(); i++) delete requests[i];
+        while (!requests.empty()) requests.pop_back();
         nextUserId = 1;
         nextPostId = 1;
         nextCommentId = 1;
+        nextRequestId = 1;
     }
 
     const std::string& storageMode() const { return storage; }
@@ -1218,7 +1244,7 @@ public:
     DynamicArray<WebPost*> posts;
 
 private:
-    data::Store* store = nullptr;
+    data::Db* store = nullptr;
     std::string storage = "memory";
 
     HashTable handleIndex;  // handle -> user id
@@ -1228,10 +1254,12 @@ private:
     Trie handleTrie;
     BST handleBst;
 
+    DynamicArray<WebRequest*> requests;  // pending friend requests (Queue semantics on accept)
     DynamicArray<UndoBucket*> undoBuckets;
     DynamicArray<NoteBucket*> noteBuckets;
 
     int nextUserId = 1;
+    int nextRequestId = 1;
     int nextPostId = 1;
     int nextCommentId = 1;
 };
