@@ -14,10 +14,15 @@ RUN apk upgrade --no-cache \
 WORKDIR /app
 COPY . .
 
+# A binary committed from a glibc machine would make `make` think the core is
+# already up to date and would not run under musl. Always compile from source.
+RUN rm -f cpp/core/socialy_core cpp/core/sns_console
+
 # Installs the client toolchain, then `npm run build` compiles
 # cpp/core (make) and bundles client/ with Vite.
 RUN npm install --no-audit --no-fund
 RUN npm run build
+RUN test -x cpp/core/socialy_core
 
 # Prove the native core is a working binary before it ships.
 RUN ./cpp/core/socialy_core --selftest

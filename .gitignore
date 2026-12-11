@@ -1,0 +1,14 @@
+# Dependencies
+node_modules/
+
+# Build output
+client/dist/
+
+# Native build artefacts (compiled per platform in the Docker build stage)
+cpp/core/socialy_core
+cpp/core/sns_console
+
+# Logs / OS noise
+*.log
+npm-debug.log*
+.DS_Store
