@@ -28,6 +28,7 @@
 #include "json.hpp"
 #include "store.hpp"
 
+#include <openssl/crypto.h>
 #include <openssl/evp.h>
 #include <openssl/rand.h>
 
@@ -167,8 +168,8 @@ public:
     ~SocialyService() { clear(); }
 
     // ================= persistence ==================================
+    // Call exactly once, on a freshly constructed service.
     void load() {
-        clear();
         if (!store || !store->on()) {
             storage = "memory";
             fprintf(stderr, "[core] storage: in-memory (set DATABASE_URL to persist)\n");
@@ -263,27 +264,24 @@ public:
         fprintf(stderr, "[core] storage: postgres — loaded %d users, %d posts\n", users.size(), posts.size());
     }
 
+    // Frees owned records. The original DynamicArray/HashTable/Trie/BST
+    // deliberately delete their copy constructors and expose no clear(),
+    // so we pop elements and never reassign the containers themselves.
     void clear() {
         for (int i = 0; i < users.size(); i++) delete users[i];
-        users = DynamicArray<WebUser*>();
+        while (!users.empty()) users.pop_back();
         for (int i = 0; i < posts.size(); i++) delete posts[i];
-        posts = DynamicArray<WebPost*>();
+        while (!posts.empty()) posts.pop_back();
         for (int i = 0; i < undoBuckets.size(); i++) {
             delete undoBuckets[i]->st;
             delete undoBuckets[i];
         }
-        undoBuckets = DynamicArray<UndoBucket*>();
+        while (!undoBuckets.empty()) undoBuckets.pop_back();
         for (int i = 0; i < noteBuckets.size(); i++) {
             delete noteBuckets[i]->q;
             delete noteBuckets[i];
         }
-        noteBuckets = DynamicArray<NoteBucket*>();
-        handleIndex = HashTable();
-        userIndex = HashTable();
-        postIndex = HashTable();
-        sessions = HashTable();
-        handleTrie = Trie();
-        handleBst = BST();
+        while (!noteBuckets.empty()) noteBuckets.pop_back();
         nextUserId = 1;
         nextPostId = 1;
         nextCommentId = 1;
@@ -813,8 +811,7 @@ public:
     // (array index) in HeapItem::id — no change to MaxHeap itself.
     static int ranked(int base, int id) { return base * 1000000 + id; }
 
-    DynamicArray<WebPost*> feed(int me, int limit) {
-        DynamicArray<WebPost*> out;
+    void feed(int me, int limit, DynamicArray<WebPost*>& out) {
         MaxHeap heap;
         WebUser* self = userById(me);
 
@@ -835,11 +832,9 @@ public:
             HeapItem it = heap.extractMax();
             out.push_back(posts[it.id]);
         }
-        return out;
     }
 
-    DynamicArray<WebPost*> trending(int limit) {
-        DynamicArray<WebPost*> out;
+    void trending(int limit, DynamicArray<WebPost*>& out) {
         MaxHeap heap;
         for (int i = 0; i < posts.size(); i++) {
             WebPost* po = posts[i];
@@ -848,16 +843,13 @@ public:
             heap.insert(ranked(score, po->id), i);
         }
         for (int i = 0; i < limit && !heap.empty(); i++) out.push_back(posts[heap.extractMax().id]);
-        return out;
     }
 
-    DynamicArray<WebUser*> popular(int limit) {
-        DynamicArray<WebUser*> out;
+    void popular(int limit, DynamicArray<WebUser*>& out) {
         MaxHeap heap;
         for (int i = 0; i < users.size(); i++)
             heap.insert(ranked(users[i]->friends.size(), users[i]->id), i);
         for (int i = 0; i < limit && !heap.empty(); i++) out.push_back(users[heap.extractMax().id]);
-        return out;
     }
 
     struct Suggestion {
@@ -865,8 +857,7 @@ public:
         int mutual = 0;
     };
 
-    DynamicArray<Suggestion> suggestions(int me, int limit) {
-        DynamicArray<Suggestion> out;
+    void suggestions(int me, int limit, DynamicArray<Suggestion>& out) {
         WebUser* self = userById(me);
         int n = users.size();
         DynamicArray<int> mutual;
@@ -894,7 +885,6 @@ public:
             s.mutual = mutual[it.id];
             out.push_back(s);
         }
-        return out;
     }
 
     // ================= BFS (Queue) ==================================
@@ -902,10 +892,12 @@ public:
         bool connected = false;
         int steps = -1;
         DynamicArray<std::string> path;
+        DegreeResult() {}
+        DegreeResult(const DegreeResult&) = delete;
+        DegreeResult& operator=(const DegreeResult&) = delete;
     };
 
-    DegreeResult degrees(int from, int to) {
-        DegreeResult res;
+    void degrees(int from, int to, DegreeResult& res) {
         int n = users.size();
         DynamicArray<int> parent;
         DynamicArray<bool> seen;
@@ -915,7 +907,7 @@ public:
         }
         int startIdx = userIndex.get(std::to_string(from));
         int targetIdx = userIndex.get(std::to_string(to));
-        if (startIdx < 0 || targetIdx < 0) return res;
+        if (startIdx < 0 || targetIdx < 0) return;
 
         Queue<int> q;  // ORIGINAL Queue
         q.enqueue(startIdx);
@@ -934,37 +926,39 @@ public:
             }
         }
 
-        if (!seen[targetIdx]) return res;
+        if (!seen[targetIdx]) return;
 
         DynamicArray<int> rev;
         for (int cur = targetIdx; cur != -1; cur = parent[cur]) rev.push_back(cur);
         for (int i = rev.size() - 1; i >= 0; i--) res.path.push_back(users[rev[i]]->handle);
         res.connected = true;
         res.steps = rev.size() - 1;
-        return res;
     }
 
     // ================= DFS (Stack) ==================================
     struct Component {
-        DynamicArray<std::string> handles;
+        DynamicArray<std::string>* handles = nullptr;
+        Component() : handles(new DynamicArray<std::string>()) {}
+        ~Component() { delete handles; }
+        Component(const Component&) = delete;
+        Component& operator=(const Component&) = delete;
     };
 
-    DynamicArray<Component> components(int maxGroups = 24, int maxMembers = 60) {
-        DynamicArray<Component> out;
+    void components(DynamicArray<Component*>& out, int maxGroups = 24, int maxMembers = 60) {
         int n = users.size();
         DynamicArray<bool> seen;
         for (int i = 0; i < n; i++) seen.push_back(false);
 
         for (int s = 0; s < n && out.size() < maxGroups; s++) {
             if (seen[s]) continue;
-            Component comp;
+            Component* comp = new Component();
             Stack<int> st;  // ORIGINAL Stack
             st.push(s);
             while (!st.empty()) {
                 int cur = st.pop();
                 if (seen[cur]) continue;
                 seen[cur] = true;
-                if (comp.handles.size() < maxMembers) comp.handles.push_back(users[cur]->handle);
+                if (comp->handles->size() < maxMembers) comp->handles->push_back(users[cur]->handle);
                 WebUser* u = users[cur];
                 for (auto* f = u->friends.head; f; f = f->next) {
                     int fi = userIndex.get(std::to_string(f->val));
@@ -973,12 +967,10 @@ public:
             }
             out.push_back(comp);
         }
-        return out;
     }
 
     // ================= BST directory ================================
-    DynamicArray<std::string> directory() {
-        DynamicArray<std::string> handles;
+    void directory(DynamicArray<std::string>& handles) {
         std::string printed = captureCout([this]() { handleBst.printSorted(); });
         DynamicArray<std::string> lines;
         splitLines(printed, lines);
@@ -989,19 +981,16 @@ public:
             line = web::trimCopy(line);
             if (!line.empty()) handles.push_back(line);
         }
-        return handles;
     }
 
     // ================= Trie autocomplete ============================
-    DynamicArray<std::string> autocomplete(const std::string& prefixRaw, int limit = 8) {
-        DynamicArray<std::string> out;
+    void autocomplete(const std::string& prefixRaw, int limit, DynamicArray<std::string>& out) {
         std::string prefix = web::lowerAscii(web::trimCopy(prefixRaw));
-        if (prefix.empty()) return out;
+        if (prefix.empty()) return;
         std::string printed = captureCout([this, prefix, limit]() { handleTrie.autocomplete(prefix, limit); });
         DynamicArray<std::string> lines;
         splitLines(printed, lines);
         for (int i = 0; i < lines.size(); i++) out.push_back(lines[i]);
-        return out;
     }
 
     // ================= Bubble sort (original code) ==================
@@ -1011,12 +1000,14 @@ public:
         DynamicArray<int> scores;
         int passes = 0;
         int swaps = 0;
+        SortResult() {}
+        SortResult(const SortResult&) = delete;
+        SortResult& operator=(const SortResult&) = delete;
     };
 
-    SortResult sortUsersByFriends(bool descending) {
-        SortResult r;
+    void sortUsersByFriends(bool descending, SortResult& r) {
         int n = users.size();
-        if (n == 0) return r;
+        if (n == 0) return;
         HeapItem* arr = new HeapItem[n];
         for (int i = 0; i < n; i++) arr[i] = HeapItem{users[i]->friends.size(), i};
 
@@ -1028,16 +1019,14 @@ public:
             r.scores.push_back(arr[i].score);
         }
         delete[] arr;
-        return r;
     }
 
-    SortResult sortPostsByLikes(bool descending) {
-        SortResult r;
+    void sortPostsByLikes(bool descending, SortResult& r) {
         DynamicArray<WebPost*> live;
         for (int i = 0; i < posts.size(); i++)
             if (!posts[i]->deleted) live.push_back(posts[i]);
         int n = live.size();
-        if (n == 0) return r;
+        if (n == 0) return;
         HeapItem* arr = new HeapItem[n];
         for (int i = 0; i < n; i++) arr[i] = HeapItem{live[i]->likes.size(), i};
 
@@ -1049,7 +1038,6 @@ public:
             r.scores.push_back(arr[i].score);
         }
         delete[] arr;
-        return r;
     }
 
     // ================= Linear search ================================
@@ -1057,12 +1045,14 @@ public:
         DynamicArray<WebUser*> users;
         DynamicArray<WebPost*> posts;
         int comparisons = 0;
+        SearchResult() {}
+        SearchResult(const SearchResult&) = delete;
+        SearchResult& operator=(const SearchResult&) = delete;
     };
 
-    SearchResult searchUsers(const std::string& qRaw) {
-        SearchResult r;
+    void searchUsers(const std::string& qRaw, SearchResult& r) {
         std::string q = web::lowerAscii(web::trimCopy(qRaw));
-        if (q.empty()) return r;
+        if (q.empty()) return;
         for (int i = 0; i < users.size(); i++) {  // linear scan, comparisons counted
             r.comparisons++;
             std::string h = web::lowerAscii(users[i]->handle);
@@ -1070,20 +1060,17 @@ public:
             if (h.find(q) != std::string::npos || nm.find(q) != std::string::npos)
                 r.users.push_back(users[i]);
         }
-        return r;
     }
 
-    SearchResult searchPosts(const std::string& qRaw) {
-        SearchResult r;
+    void searchPosts(const std::string& qRaw, SearchResult& r) {
         std::string q = web::lowerAscii(web::trimCopy(qRaw));
-        if (q.empty()) return r;
+        if (q.empty()) return;
         for (int i = 0; i < posts.size(); i++) {  // linear scan, comparisons counted
             r.comparisons++;
             if (posts[i]->deleted) continue;
             if (web::lowerAscii(posts[i]->content).find(q) != std::string::npos)
                 r.posts.push_back(posts[i]);
         }
-        return r;
     }
 
     // ================= stats ========================================

@@ -283,7 +283,7 @@ private:
             }
             if (!ok) continue;
 
-            req.pathParams = params;
+            for (int k = 0; k < params.size(); k++) req.pathParams.push_back(params[k]);
             out = r->handler;
             return true;
         }
