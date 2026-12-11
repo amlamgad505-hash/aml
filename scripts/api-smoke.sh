@@ -34,7 +34,7 @@ fi
 
 # ---- boot -----------------------------------------------------------
 unset DATABASE_URL
-PORT="$PORT" "$BIN" >"$LOG" 2>&1 &
+PORT="$PORT" CORE_PORT="$PORT" "$BIN" >"$LOG" 2>&1 &
 SRV=$!
 cleanup() { kill "$SRV" 2>/dev/null; wait "$SRV" 2>/dev/null; rm -f "$JAR_A" "$JAR_B" "$LOG"; }
 trap cleanup EXIT
