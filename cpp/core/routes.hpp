@@ -93,7 +93,8 @@ inline void registerRoutes(web::Server& srv, SocialyService& svc) {
     srv.post("/api/v1/auth/signup", [&svc](web::Request& req, web::Response& res) {
         Body b;
         requireBody(req, b);
-        int id = svc.createUser(b.v->strOr("handle"), b.v->strOr("name"), b.v->strOr("password"), nullptr);
+        int id = svc.createUser(b.v->strOr("handle"), b.v->strOr("name"), b.v->strOr("password"), nullptr,
+                              b.v->strOr("email"));
         svc.startSession(id, res);
         res.sendJson(svc.userJson(svc.userById(id), id), 201);
     });
@@ -124,8 +125,21 @@ inline void registerRoutes(web::Server& srv, SocialyService& svc) {
         int me = svc.requireUser(req);
         Body b;
         requireBody(req, b);
-        svc.updateProfile(me, b.v->strOr("name"), b.v->strOr("bio"));
+        svc.updateProfileFull(me, b.v->strOr("name"), b.v->strOr("bio"), b.v->strOr("email"),
+                              b.v->intOr("avatar", 0), b.v->intOr("cover", 0));
         res.sendJson(svc.userJson(svc.userById(me), me));
+    });
+
+    srv.post("/api/v1/me/password", [&svc](web::Request& req, web::Response& res) {
+        int me = svc.requireUser(req);
+        Body b;
+        requireBody(req, b);
+        svc.changePassword(me, b.v->strOr("current"), b.v->strOr("next"));
+        jsonlite::JBuilder jb;
+        jb.beginObj();
+        jb.kv("ok", true);
+        jb.endObj();
+        res.sendJson(jb.str());
     });
 
     // ---------------- discovery (literal routes first) ------------
@@ -267,7 +281,7 @@ inline void registerRoutes(web::Server& srv, SocialyService& svc) {
         int me = svc.requireUser(req);
         Body b;
         requireBody(req, b);
-        int id = svc.createPost(me, b.v->strOr("content"), "web");
+        int id = svc.createPost(me, b.v->strOr("content"), "web", b.v->intOr("image", 0));
         WebPost* po = svc.postById(id);
         jsonlite::JBuilder jb;
         jb.beginObj();
@@ -404,6 +418,106 @@ inline void registerRoutes(web::Server& srv, SocialyService& svc) {
             jb.endObj();
         }
         jb.endArr();
+        jb.endObj();
+        res.sendJson(jb.str());
+    });
+
+    // ---------------- media (profile pictures, covers, post images) --
+    srv.post("/api/v1/media", [&svc](web::Request& req, web::Response& res) {
+        int me = svc.requireUser(req);
+        Body b;
+        requireBody(req, b);
+        int id = svc.saveMedia(me, b.v->strOr("dataUrl"));
+        jsonlite::JBuilder jb;
+        jb.beginObj();
+        jb.kv("id", id);
+        jb.endObj();
+        res.sendJson(jb.str(), 201);
+    });
+
+    srv.get("/api/v1/media/:id", [&svc](web::Request& req, web::Response& res) {
+        svc.requireUser(req);
+        std::string mime, b64;
+        if (!svc.getMedia(atoi(req.param(0).c_str()), mime, b64)) {
+            res.status = 404;
+            res.sendJson("{\"error\":\"Not found\"}");
+            return;
+        }
+        res.contentType = mime;
+        res.body = web::fromBase64(b64);
+        res.status = 200;
+    });
+
+    // ---------------- friend requests -------------------------------
+    srv.get("/api/v1/friend-requests", [&svc](web::Request& req, web::Response& res) {
+        int me = svc.requireUser(req);
+        jsonlite::JBuilder jb;
+        jb.beginObj();
+        jb.key("incoming");
+        jb.beginArr();
+        for (int i = 0; i < svc.requests.size(); i++) {
+            WebRequest* q = svc.requests[i];
+            if (q->to != me) continue;
+            jb.beginObj();
+            jb.kv("id", q->id);
+            jb.kv("at", (long long)q->at);
+            jb.key("user");
+            svc.emitUserBrief(jb, svc.userById(q->from), me);
+            jb.endObj();
+        }
+        jb.endArr();
+        jb.key("outgoing");
+        jb.beginArr();
+        for (int i = 0; i < svc.requests.size(); i++) {
+            WebRequest* q = svc.requests[i];
+            if (q->from != me) continue;
+            jb.beginObj();
+            jb.kv("id", q->id);
+            jb.kv("at", (long long)q->at);
+            jb.key("user");
+            svc.emitUserBrief(jb, svc.userById(q->to), me);
+            jb.endObj();
+        }
+        jb.endArr();
+        jb.endObj();
+        res.sendJson(jb.str());
+    });
+
+    srv.post("/api/v1/friend-requests", [&svc](web::Request& req, web::Response& res) {
+        int me = svc.requireUser(req);
+        Body b;
+        requireBody(req, b);
+        int id = svc.sendRequest(me, b.v->strOr("handle"));
+        jsonlite::JBuilder jb;
+        jb.beginObj();
+        jb.kv("ok", true);
+        jb.kv("id", id);
+        jb.endObj();
+        res.sendJson(jb.str(), 201);
+    });
+
+    srv.post("/api/v1/friend-requests/:id/accept", [&svc](web::Request& req, web::Response& res) {
+        int me = svc.requireUser(req);
+        svc.acceptRequest(me, atoi(req.param(0).c_str()));
+        res.sendJson(svc.userJson(svc.userById(me), me));
+    });
+
+    srv.post("/api/v1/friend-requests/:id/reject", [&svc](web::Request& req, web::Response& res) {
+        int me = svc.requireUser(req);
+        svc.rejectRequest(me, atoi(req.param(0).c_str()));
+        jsonlite::JBuilder jb;
+        jb.beginObj();
+        jb.kv("ok", true);
+        jb.endObj();
+        res.sendJson(jb.str());
+    });
+
+    srv.del("/api/v1/friend-requests/:id", [&svc](web::Request& req, web::Response& res) {
+        int me = svc.requireUser(req);
+        svc.cancelRequest(me, atoi(req.param(0).c_str()));
+        jsonlite::JBuilder jb;
+        jb.beginObj();
+        jb.kv("ok", true);
         jb.endObj();
         res.sendJson(jb.str());
     });
