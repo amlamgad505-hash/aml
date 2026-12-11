@@ -1032,8 +1032,23 @@ public:
             }
             case 5: {  // created a post
                 WebPost* po = postById(act.b);
-                if (po) deletePost(me, act.b);
+                if (po) softDeletePost(me, act.b);
                 return "Undid: post #" + std::to_string(act.b) + " was removed";
+            }
+            case 9: {  // deleted a post -> restore it
+                int idx = postIndex.get(std::to_string(act.b));
+                WebPost* po = (idx >= 0 && idx < posts.size()) ? posts[idx] : nullptr;
+                if (po && po->deleted) {
+                    po->deleted = false;
+                    WebUser* au = userById(po->author);
+                    if (au && !au->posts.contains(po->id)) au->posts.push_front(po->id);
+                    if (store && store->on()) {
+                        data::Store::Params p;
+                        p.add(po->id);
+                        store->insertReturningId("UPDATE sn_posts SET deleted=0 WHERE id=$1", p);
+                    }
+                }
+                return "Undid: post #" + std::to_string(act.b) + " is back";
             }
             case 7: {  // edited a post
                 WebPost* po = postById(act.b);
@@ -1075,6 +1090,15 @@ public:
         n.post = post;
         n.text = text;
         n.at = nowMs();
+        if (store && store->on()) {
+            data::Store::Params p;
+            p.add(uid).add(type).add(actor).add(post).add(text).add(n.at);
+            int id = store->insertReturningId(
+                "INSERT INTO sn_notes (uid, type, actor, post, text, created_at) "
+                "VALUES ($1,$2,$3,$4,$5,$6) RETURNING id",
+                p);
+            if (id > 0) n.id = id;
+        }
         b->q->enqueue(n);
     }
 
@@ -1086,7 +1110,13 @@ public:
         jb.beginArr();
         while (!b->q->empty()) {
             WebNote n = b->q->dequeue();
+            if (n.id > 0 && store && store->on()) {
+                data::Store::Params p;
+                p.add(n.id);
+                store->insertReturningId("DELETE FROM sn_notes WHERE id=$1", p);
+            }
             jb.beginObj();
+            jb.kv("id", n.id);
             jb.kv("type", n.type);
             jb.kv("text", n.text);
             jb.kv("post", n.post);
@@ -1406,8 +1436,12 @@ public:
         jb.kv("friends", u->friends.size());
         jb.kv("posts", u->posts.size());
         jb.kv("bio", u->bio);
+        jb.kv("avatar", u->avatar);
+        jb.kv("cover", u->cover);
         jb.kv("isMe", viewer == u->id);
         jb.kv("isFriend", viewer > 0 && viewer != u->id && u->friends.contains(viewer));
+        jb.kv("outgoing", viewer > 0 && pendingOutgoing(viewer, u->id));
+        jb.kv("incoming", viewer > 0 && pendingOutgoing(u->id, viewer));
         jb.endObj();
     }
 
@@ -1435,6 +1469,7 @@ public:
         jb.kv("comments", p->comments.size());
         jb.kv("liked", viewer > 0 && p->likes.contains(viewer));
         jb.kv("mine", viewer == p->author);
+        jb.kv("image", p->image);
         jb.key("author");
         if (author) emitUserBrief(jb, author, viewer);
         else jb.null();
@@ -1454,6 +1489,36 @@ public:
         emitUserBrief(jb, u, viewer);
         jb.kv("joined", (long long)u->at);
         jb.kv("undoDepth", undoDepth(u->id));
+        jb.kv("email", viewer == u->id ? u->email : std::string(""));
+        jb.kv("avatar", u->avatar);
+        jb.kv("cover", u->cover);
+        jb.key("incomingRequests");
+        jb.beginArr();
+        if (viewer == u->id) {
+            for (int i = 0; i < requests.size(); i++) {
+                if (requests[i]->to != u->id) continue;
+                jb.beginObj();
+                jb.kv("id", requests[i]->id);
+                jb.kv("at", (long long)requests[i]->at);
+                jb.key("user");
+                emitUserBrief(jb, userById(requests[i]->from), viewer);
+                jb.endObj();
+            }
+        }
+        jb.endArr();
+        jb.key("outgoingRequests");
+        jb.beginArr();
+        for (int i = 0; i < requests.size(); i++) {
+            if (requests[i]->from != u->id) continue;
+            if (viewer != u->id && requests[i]->to != viewer) continue;
+            jb.beginObj();
+            jb.kv("id", requests[i]->id);
+            jb.kv("at", (long long)requests[i]->at);
+            jb.key("user");
+            emitUserBrief(jb, userById(requests[i]->to), viewer);
+            jb.endObj();
+        }
+        jb.endArr();
         jb.key("friends");
         jb.beginArr();
         for (auto* f = u->friends.head; f; f = f->next) {
