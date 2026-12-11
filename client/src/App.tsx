@@ -3,18 +3,26 @@ import type { ReactNode } from 'react';
 import { api, errText } from './api';
 import type { Meta, Notification, Profile, Suggestion, UserBrief } from './types';
 import { Avatar, Button, Card, SectionTitle, ToastProvider, timeAgo, useToast } from './ui';
-import type { PageProps } from './pageProps';
 import { AuthScreen } from './pages/Auth';
 import { FeedPage } from './pages/Feed';
 import { ProfilePage } from './pages/Profile';
 import { ExplorePage } from './pages/Explore';
 import { NetworkPage } from './pages/Network';
 import { StructuresPage } from './pages/Structures';
+import { LandingPage } from './pages/Landing';
+import { SettingsPage } from './pages/Settings';
+import { NotificationsPage } from './pages/Notifications';
+import { RequestsPage } from './pages/Requests';
+import { TrendingPage } from './pages/Trending';
 
 type Route =
   | { name: 'feed' }
   | { name: 'explore' }
   | { name: 'network' }
+  | { name: 'trending' }
+  | { name: 'requests' }
+  | { name: 'notifications' }
+  | { name: 'settings' }
   | { name: 'structures' }
   | { name: 'profile'; handle: string };
 
@@ -26,6 +34,10 @@ function parseRoute(pathname: string): Route {
   }
   if (lower === '/explore') return { name: 'explore' };
   if (lower === '/network') return { name: 'network' };
+  if (lower === '/trending') return { name: 'trending' };
+  if (lower === '/requests') return { name: 'requests' };
+  if (lower === '/notifications') return { name: 'notifications' };
+  if (lower === '/settings') return { name: 'settings' };
   if (lower === '/structures') return { name: 'structures' };
   return { name: 'feed' };
 }
@@ -56,8 +68,8 @@ function SideRail({ version, bump, navigate }: { version: number; bump: () => vo
 
   async function addFriend(handle: string) {
     try {
-      await api.addFriend(handle);
-      toast(`You and @${handle} are now friends.`);
+      await api.sendRequest(handle);
+      toast(`Friend request sent to @${handle}.`);
       bump();
     } catch (e) {
       toast(errText(e), 'err');
@@ -101,7 +113,7 @@ function SideRail({ version, bump, navigate }: { version: number; bump: () => vo
                 </span>
               </button>
               <Button size="sm" variant="ghost" onClick={() => addFriend(s.user.handle)}>
-                Add
+                {s.user.outgoing ? 'Sent' : 'Add'}
               </Button>
             </li>
           ))}
@@ -126,8 +138,11 @@ function SideRail({ version, bump, navigate }: { version: number; bump: () => vo
 
 const NAV: { path: string; label: string; icon: string; route: Route['name'] }[] = [
   { path: '/', label: 'Home feed', icon: '⌂', route: 'feed' },
-  { path: '/explore', label: 'Explore', icon: '◈', route: 'explore' },
+  { path: '/explore', label: 'Search & explore', icon: '◈', route: 'explore' },
   { path: '/network', label: 'My network', icon: '◇', route: 'network' },
+  { path: '/requests', label: 'Friend requests', icon: '⇄', route: 'requests' },
+  { path: '/trending', label: 'Trending', icon: '▲', route: 'trending' },
+  { path: '/notifications', label: 'Notifications', icon: '◔', route: 'notifications' },
   { path: '/structures', label: 'The engine', icon: '⌗', route: 'structures' },
 ];
 
@@ -138,6 +153,7 @@ function Shell() {
   const [booting, setBooting] = useState(true);
   const [version, setVersion] = useState(0);
   const [route, setRoute] = useState<Route>(() => parseRoute(window.location.pathname));
+  const [authMode, setAuthMode] = useState<'signup' | 'login' | null>(null);
 
   const [query, setQuery] = useState('');
   const [hints, setHints] = useState<UserBrief[]>([]);
@@ -243,6 +259,7 @@ function Shell() {
     setProfile(null);
     setMenuOpen(false);
     setNotes(null);
+    setAuthMode(null);
     navigate('/');
   }
 
@@ -256,10 +273,16 @@ function Shell() {
   }
 
   if (!profile) {
+    if (!authMode) {
+      return <LandingPage onStart={mode => setAuthMode(mode)} />;
+    }
     return (
       <AuthScreen
+        initialMode={authMode}
+        onBack={() => setAuthMode(null)}
         onAuthed={p => {
           setProfile(p);
+          setAuthMode(null);
           bump();
           navigate('/');
         }}
@@ -269,12 +292,21 @@ function Shell() {
 
   const me = profile.user;
   const undoDepth = meta?.undoDepth ?? profile.undoDepth;
+  const pending = profile.incomingRequests?.length ?? 0;
 
   let content: ReactNode;
   if (route.name === 'explore') {
     content = <ExplorePage me={me} version={version} bump={bump} navigate={navigate} />;
   } else if (route.name === 'network') {
     content = <NetworkPage me={me} version={version} bump={bump} navigate={navigate} />;
+  } else if (route.name === 'trending') {
+    content = <TrendingPage me={me} version={version} bump={bump} navigate={navigate} />;
+  } else if (route.name === 'requests') {
+    content = <RequestsPage me={me} version={version} bump={bump} navigate={navigate} />;
+  } else if (route.name === 'notifications') {
+    content = <NotificationsPage me={me} version={version} bump={bump} navigate={navigate} />;
+  } else if (route.name === 'settings') {
+    content = <SettingsPage me={me} version={version} bump={bump} navigate={navigate} />;
   } else if (route.name === 'structures') {
     content = <StructuresPage me={me} version={version} bump={bump} navigate={navigate} />;
   } else if (route.name === 'profile') {
@@ -374,6 +406,9 @@ function Shell() {
                 ))}
               </ul>
             )}
+            <Button variant="quiet" size="sm" onClick={() => navigate('/notifications')}>
+              Open all notifications
+            </Button>
           </div>
         ) : null}
 
@@ -388,6 +423,10 @@ function Shell() {
             </button>
             <button onClick={() => navigate(`/u/${me.handle}`)}>My profile</button>
             <button onClick={() => navigate('/network')}>My network</button>
+            <button onClick={() => navigate('/requests')}>
+              Friend requests{pending > 0 ? ` · ${pending}` : ''}
+            </button>
+            <button onClick={() => navigate('/settings')}>Settings</button>
             <button onClick={() => navigate('/structures')}>The engine</button>
             <button className="danger" onClick={signOut}>
               Sign out
@@ -415,9 +454,19 @@ function Shell() {
               onClick={() => navigate(item.path)}
             >
               <span className="nav-ico">{item.icon}</span>
-              <span className="nav-label">{item.label}</span>
+              <span className="nav-label">
+                {item.label}
+                {item.route === 'requests' && pending > 0 ? <span className="nav-badge">{pending}</span> : null}
+              </span>
             </button>
           ))}
+          <button
+            className={`nav-item${route.name === 'settings' ? ' is-active' : ''}`}
+            onClick={() => navigate('/settings')}
+          >
+            <span className="nav-ico">⚙</span>
+            <span className="nav-label">Settings</span>
+          </button>
 
           <div className="nav-card">
             <p className="nav-card-title">Your network</p>
